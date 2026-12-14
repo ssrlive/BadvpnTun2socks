@@ -31,6 +31,7 @@
 #include <stddef.h>
 #include <string.h>
 #include <limits.h>
+#include <pthread.h>
 
 #include "misc/version.h"
 #include "misc/loggers_string.h"
@@ -162,6 +163,11 @@ BAddr udpgw_remote_server_addr;
 
 // reactor
 BReactor ss;
+
+// lifecycle synchronization shared by stop_tun2socks and tun2socks_main
+static pthread_mutex_t tun2socks_lifecycle_mutex = PTHREAD_MUTEX_INITIALIZER;
+static int tun2socks_reactor_ready = 0;
+static int tun2socks_stop_requested = 0;
 
 // set to 1 by terminate
 int quitting;
@@ -320,7 +326,16 @@ int tun2socks_main (int argc, char **argv, int fd, int mtu, tunnel_writer writer
         BLog(BLOG_ERROR, "BReactor_Init failed");
         goto fail1;
     }
-    
+
+    pthread_mutex_lock(&tun2socks_lifecycle_mutex);
+    tun2socks_reactor_ready = 1;
+    int stop_requested = tun2socks_stop_requested;
+    pthread_mutex_unlock(&tun2socks_lifecycle_mutex);
+    if (stop_requested)
+    {
+        BReactor_Quit(&ss, 1);
+    }
+
     // set not quitting
     quitting = 0;
     
@@ -451,9 +466,12 @@ fail4a:
 fail4:
     PacketPassInterface_Free(&device_read_interface);
     BTap_Free(&device);
-//fail3:
-//    BSignal_Finish();
+// fail3:
+//     BSignal_Finish();
 fail2:
+    pthread_mutex_lock(&tun2socks_lifecycle_mutex);
+    tun2socks_reactor_ready = 0;
+    pthread_mutex_unlock(&tun2socks_lifecycle_mutex);
     BReactor_Free(&ss);
 fail1:
     BFree(password_file_contents);
@@ -461,12 +479,24 @@ fail1:
     BLog_Free();
 fail0:
     DebugObjectGlobal_Finish();
-    
+
+    pthread_mutex_lock(&tun2socks_lifecycle_mutex);
+    tun2socks_reactor_ready = 0;
+    tun2socks_stop_requested = 0;
+    pthread_mutex_unlock(&tun2socks_lifecycle_mutex);
+
     return 1;
 }
 
-void stop_tun2socks(void) {
-    terminate();
+void stop_tun2socks(void)
+{
+    pthread_mutex_lock(&tun2socks_lifecycle_mutex);
+    tun2socks_stop_requested = 1;
+    if (tun2socks_reactor_ready)
+    {
+        BReactor_Quit(&ss, 1);
+    }
+    pthread_mutex_unlock(&tun2socks_lifecycle_mutex);
 }
 
 void terminate (void)
@@ -1062,6 +1092,21 @@ int process_device_udp_packet (uint8_t *data, int data_len)
     
     switch (ip_version) {
         case 4: {
+            // IPv4 fragments must go through lwIP reassembly. Parsing a fragment
+            // as UDP here is unsafe because only the first fragment contains
+            // the UDP header and later fragments contain only payload bytes.
+            if (data_len >= offsetof(struct ipv4_header, flags3_fragmentoffset13) +
+                            sizeof(((struct ipv4_header *)0)->flags3_fragmentoffset13))
+            {
+                uint16_t fragment_field =
+                    (uint16_t)((data[offsetof(struct ipv4_header, flags3_fragmentoffset13)] << 8) |
+                               data[offsetof(struct ipv4_header, flags3_fragmentoffset13) + 1]);
+                if ((fragment_field & (0x2000 | 0x1fff)) != 0)
+                {
+                    goto fail;
+                }
+            }
+
             // ignore non-UDP packets
             if (data_len < sizeof(struct ipv4_header) || data[offsetof(struct ipv4_header, protocol)] != IPV4_PROTOCOL_UDP) {
                 goto fail;
