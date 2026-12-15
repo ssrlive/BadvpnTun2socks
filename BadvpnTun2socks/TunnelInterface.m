@@ -98,9 +98,19 @@
     }
 }
 
-- (NSError*)startTun2Socks:(int)serverPort withPacketTunnelFlow:(NEPacketTunnelFlow*)packetFlow {
+- (NSError*)startTun2Socks:(NSString*)serverAddress serverPort:(int)serverPort withPacketTunnelFlow:(NEPacketTunnelFlow*)packetFlow {
     if (packetFlow == nil || serverPort <= 0 || serverPort > 65535) {
         NSDictionary* info = @{ NSLocalizedDescriptionKey : @"TunnelFlow can't be nil and serverPort must be in the range 1-65535." };
+        return [NSError errorWithDomain:kTunnelInterfaceErrorDomain code:1 userInfo:info];
+    }
+    NSString* normalizedAddress =
+        [[serverAddress stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] copy];
+    if (normalizedAddress.length == 0) {
+        NSDictionary* info = @{ NSLocalizedDescriptionKey : @"SOCKS server address can't be nil or empty." };
+        return [NSError errorWithDomain:kTunnelInterfaceErrorDomain code:1 userInfo:info];
+    }
+    if ([normalizedAddress lengthOfBytesUsingEncoding:NSUTF8StringEncoding] > 1000) {
+        NSDictionary* info = @{ NSLocalizedDescriptionKey : @"SOCKS server address is too long." };
         return [NSError errorWithDomain:kTunnelInterfaceErrorDomain code:1 userInfo:info];
     }
 
@@ -122,7 +132,7 @@
         _tunnelStarted = NO;
     }
 
-    dispatch_async(_tunnelQueue, ^{ [self _startTun2Socks:serverPort]; });
+    dispatch_async(_tunnelQueue, ^{ [self _startTun2Socks:normalizedAddress serverPort:serverPort]; });
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
         dispatch_get_main_queue(), ^{ [self processPackets]; });
     return nil;
@@ -276,9 +286,29 @@ void _write_tunnel(uint8_t* data, int data_len, void* ctx) {
     [selfInCb writePacket:[NSData dataWithBytes:data length:(NSUInteger)data_len]];
 }
 
-- (void)_startTun2Socks:(int)socksServerPort {
-    char socks_server[32];
-    snprintf(socks_server, sizeof(socks_server), "127.0.0.1:%d", socksServerPort);
+- (void)_startTun2Socks:(NSString*)socksServerAddress serverPort:(int)socksServerPort {
+    NSString* address = socksServerAddress;
+    if ([address hasPrefix:@"["] && [address hasSuffix:@"]"] && address.length >= 2) {
+        address = [address substringWithRange:NSMakeRange(1, address.length - 2)];
+    }
+    const char* host = address.UTF8String;
+    if (!host) {
+        @synchronized(self) {
+            _tunnelStarted = NO;
+            _isStarting = NO;
+            _isRunning = NO;
+            _isStopping = NO;
+        }
+        [[NSNotificationCenter defaultCenter] postNotificationName:kTun2SocksStoppedNotification object:nil];
+        return;
+    }
+    BOOL isIPv6 = [address containsString:@":"];
+    char socks_server[1058];
+    if (isIPv6) {
+        snprintf(socks_server, sizeof(socks_server), "[%s]:%d", host, socksServerPort);
+    } else {
+        snprintf(socks_server, sizeof(socks_server), "%s:%d", host, socksServerPort);
+    }
 #if TCP_DATA_LOG_ENABLE
     char* log_lvel = "debug";
 #else

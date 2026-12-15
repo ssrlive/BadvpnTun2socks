@@ -12,6 +12,6 @@
 @interface TunnelInterface : NSObject
 + (TunnelInterface*)sharedInterface;
 - (instancetype)init NS_UNAVAILABLE;
-- (NSError*)startTun2Socks:(int)serverPort withPacketTunnelFlow:(NEPacketTunnelFlow*)packetFlow;
+- (NSError*)startTun2Socks:(NSString*)serverAddress serverPort:(int)serverPort withPacketTunnelFlow:(NEPacketTunnelFlow*)packetFlow;
 - (void)stopTun2Socks;
 @end
