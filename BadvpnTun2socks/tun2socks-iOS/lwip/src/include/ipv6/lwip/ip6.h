@@ -45,6 +45,10 @@
 
 #if LWIP_IPV6  /* don't build if not configured for use in lwipopts.h */
 
+#ifndef lwip_ip6_hdr
+#define ip6_hdr lwip_ip6_hdr
+#endif
+
 #include "lwip/ip.h"
 #include "lwip/ip6_addr.h"
 #include "lwip/def.h"
@@ -76,7 +80,7 @@ extern "C" {
 #  include "arch/bpstruct.h"
 #endif
 PACK_STRUCT_BEGIN
-struct ip6_hdr {
+struct lwip_ip6_hdr {
   /* version / traffic class / flow label */
   PACK_STRUCT_FIELD(u32_t _v_tc_fl);
   /* payload length */

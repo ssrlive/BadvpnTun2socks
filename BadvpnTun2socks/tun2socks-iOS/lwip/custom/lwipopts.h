@@ -54,9 +54,12 @@
 #define LWIP_NETCONN 0
 #define LWIP_SOCKET 0
 #define PPP_SUPPORT 0
-#define LWIP_IPV6 0
+#define LWIP_IPV6 1
 #define LWIP_IPV6_MLD 0
 #define LWIP_IPV6_AUTOCONFIG 0
+#define LWIP_IPV6_FRAG 1
+#define LWIP_IPV6_REASS 1
+#define LWIP_ICMP6 1
 
 #define LWIP_CHECKSUM_ON_COPY 1
 

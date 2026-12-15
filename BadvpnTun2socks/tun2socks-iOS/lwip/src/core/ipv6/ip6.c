@@ -478,9 +478,11 @@ netif_found:
     goto ip6_input_cleanup;
   }
   
-  /* if we're pretending we are everyone for TCP, assume the packet is for source interface if it
-     isn't for a local address */
-  if (netif == NULL && (inp->flags & NETIF_FLAG_PRETEND_TCP) && IP6H_NEXTH(ip6hdr) == IP6_NEXTH_TCP) {
+  /* TUN interfaces are virtual catch-all interfaces. For unicast IPv6
+     packets, accept a destination that is not configured on the netif so
+     TCP, UDP, ICMPv6, extension headers, and fragments can be processed. */
+  if (netif == NULL && (inp->flags & NETIF_FLAG_PRETEND_TCP) &&
+      !ip6_addr_ismulticast(ip6_current_dest_addr())) {
       netif = inp;
   }
 

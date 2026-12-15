@@ -222,7 +222,9 @@ static void device_read_handler_send (void *unused, uint8_t *data, int data_len)
 static int process_device_udp_packet (uint8_t *data, int data_len);
 static err_t netif_init_func (struct netif *netif);
 static err_t netif_output_func (struct netif *netif, struct pbuf *p, ip_addr_t *ipaddr);
-//static err_t netif_output_ip6_func (struct netif *netif, struct pbuf *p, ip6_addr_t *ipaddr);
+#if LWIP_IPV6
+static err_t netif_output_ip6_func (struct netif *netif, struct pbuf *p, ip6_addr_t *ipaddr);
+#endif
 static err_t common_netif_output (struct netif *netif, struct pbuf *p);
 static err_t netif_input_func (struct pbuf *p, struct netif *inp);
 static void client_logfunc (struct tcp_client *client);
@@ -903,11 +905,15 @@ void signal_handler (void *unused)
 BAddr baddr_from_lwip (int is_ipv6, const ipX_addr_t *ipx_addr, uint16_t port_hostorder)
 {
     BAddr addr;
-//    if (is_ipv6) {
-//        BAddr_InitIPv6(&addr, (uint8_t *)ipx_addr->ip6.addr, hton16(port_hostorder));
-//    } else {
-        BAddr_InitIPv4(&addr, ipx_addr->addr, hton16(port_hostorder));
-//    }
+#if LWIP_IPV6
+    if (is_ipv6) {
+        BAddr_InitIPv6(&addr, (uint8_t *)ipx_addr->ip6.addr, hton16(port_hostorder));
+    } else {
+        BAddr_InitIPv4(&addr, ipx_addr->ip4.addr, hton16(port_hostorder));
+    }
+#else
+    BAddr_InitIPv4(&addr, ipx_addr->addr, hton16(port_hostorder));
+#endif
     return addr;
 }
 
@@ -952,11 +958,13 @@ void lwip_init_job_hadler (void *unused)
     // set netif default
     netif_set_default(&the_netif);
     
-//    if (options.netif_ip6addr) {
-//        // add IPv6 address
-//        memcpy(netif_ip6_addr(&the_netif, 0), netif_ip6addr.bytes, sizeof(netif_ip6addr.bytes));
-//        netif_ip6_addr_set_state(&the_netif, 0, IP6_ADDR_VALID);
-//    }
+#if LWIP_IPV6
+    if (options.netif_ip6addr) {
+        // add IPv6 address
+        memcpy(netif_ip6_addr(&the_netif, 0), netif_ip6addr.bytes, sizeof(netif_ip6addr.bytes));
+        netif_ip6_addr_set_state(&the_netif, 0, IP6_ADDR_PREFERRED);
+    }
+#endif
     
     // init listener
     struct tcp_pcb *l = tcp_new();
@@ -982,27 +990,29 @@ void lwip_init_job_hadler (void *unused)
     // setup listener accept handler
     tcp_accept(listener, listener_accept_func);
     
-//    if (options.netif_ip6addr) {
-//        struct tcp_pcb *l_ip6 = tcp_new_ip6();
-//        if (!l_ip6) {
-//            BLog(BLOG_ERROR, "tcp_new_ip6 failed");
-//            goto fail;
-//        }
-//        
-//        if (tcp_bind_to_netif(l_ip6, "ho0") != ERR_OK) {
-//            BLog(BLOG_ERROR, "tcp_bind_to_netif failed");
-//            tcp_close(l_ip6);
-//            goto fail;
-//        }
-//        
-//        if (!(listener_ip6 = tcp_listen(l_ip6))) {
-//            BLog(BLOG_ERROR, "tcp_listen failed");
-//            tcp_close(l_ip6);
-//            goto fail;
-//        }
-//        
-//        tcp_accept(listener_ip6, listener_accept_func);
-//    }
+#if LWIP_IPV6
+    if (options.netif_ip6addr) {
+        struct tcp_pcb *l_ip6 = tcp_new_ip6();
+        if (!l_ip6) {
+            BLog(BLOG_ERROR, "tcp_new_ip6 failed");
+            goto fail;
+        }
+
+        if (tcp_bind_to_netif(l_ip6, "ho0") != ERR_OK) {
+            BLog(BLOG_ERROR, "tcp_bind_to_netif failed");
+            tcp_close(l_ip6);
+            goto fail;
+        }
+
+        if (!(listener_ip6 = tcp_listen(l_ip6))) {
+            BLog(BLOG_ERROR, "tcp_listen failed");
+            tcp_close(l_ip6);
+            goto fail;
+        }
+
+        tcp_accept(listener_ip6, listener_accept_func);
+    }
+#endif
     
     return;
     
@@ -1151,6 +1161,13 @@ int process_device_udp_packet (uint8_t *data, int data_len)
             if (!options.netif_ip6addr) {
                 goto fail;
             }
+
+            // IPv6 extension headers and fragment headers require lwIP.
+            // The UDP fast path is only valid for a direct IPv6 UDP header.
+            if (data_len < sizeof(struct ipv6_header) ||
+                data[offsetof(struct ipv6_header, next_header)] != IPV6_NEXT_UDP) {
+                goto fail;
+            }
             
             // ignore non-UDP packets
             if (data_len < sizeof(struct ipv6_header) || data[offsetof(struct ipv6_header, next_header)] != IPV6_NEXT_UDP) {
@@ -1218,7 +1235,9 @@ err_t netif_init_func (struct netif *netif)
     netif->name[0] = 'h';
     netif->name[1] = 'o';
     netif->output = netif_output_func;
-//    netif->output_ip6 = netif_output_ip6_func;
+#if LWIP_IPV6
+    netif->output_ip6 = netif_output_ip6_func;
+#endif
     netif->mtu = options.mtu;
     
     return ERR_OK;
@@ -1229,10 +1248,12 @@ err_t netif_output_func (struct netif *netif, struct pbuf *p, ip_addr_t *ipaddr)
     return common_netif_output(netif, p);
 }
 
-//err_t netif_output_ip6_func (struct netif *netif, struct pbuf *p, ip6_addr_t *ipaddr)
-//{
-//    return common_netif_output(netif, p);
-//}
+#if LWIP_IPV6
+err_t netif_output_ip6_func (struct netif *netif, struct pbuf *p, ip6_addr_t *ipaddr)
+{
+    return common_netif_output(netif, p);
+}
+#endif
 
 err_t common_netif_output (struct netif *netif, struct pbuf *p)
 {
@@ -1286,9 +1307,11 @@ err_t netif_input_func (struct pbuf *p, struct netif *inp)
             return ip_input(p, inp);
         } break;
         case 6: {
-//            if (options.netif_ip6addr) {
-//                return ip6_input(p, inp);
-//            }
+#if LWIP_IPV6
+            if (options.netif_ip6addr) {
+                return ip6_input(p, inp);
+            }
+#endif
         } break;
     }
     
