@@ -18,6 +18,7 @@
 #include <netinet/in.h>
 
 #define kTunnelInterfaceErrorDomain [NSString stringWithFormat:@"%@.TunnelInterface", [[NSBundle mainBundle] bundleIdentifier]]
+NSString *const kTun2SocksStoppedNotification = @"kTun2SocksStoppedNotification";
 
 @interface TunnelUdpSession : NSObject
 @property (nonatomic, copy) NSString *key;

@@ -27,3 +27,29 @@ BadvpnTun2socks for iOS Xcode project
 ```objc
     [[TunnelInterface sharedInterface] stopTun2Socks];
 ```
+
+## Swift usage
+
+```swift
+import BadvpnTun2socks
+import NetworkExtension
+
+let interface = TunnelInterface.shared()
+if let error = interface.start(
+    serverAddress: "127.0.0.1",
+    serverPort: Int32(socksServerPort),
+    packetTunnelFlow: packetFlow
+) {
+    print(error.localizedDescription)
+}
+
+interface.stop()
+
+NotificationCenter.default.addObserver(
+    forName: Notification.Name(tun2SocksStopped),
+    object: nil,
+    queue: .main
+) { _ in
+    // The tun2socks engine stopped.
+}
+```
